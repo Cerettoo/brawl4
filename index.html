@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Brawl Stars HTML - Advanced Showdown</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Verdana', sans-serif; touch-action: none; }
+        canvas { display: block; cursor: crosshair; }
+        #hud {
+            position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 20px; z-index: 10; pointer-events: none;
+        }
+        .stat-box {
+            background: rgba(0,0,0,0.6); padding: 10px 20px; border-radius: 15px;
+            border: 2px solid #fff; color: #fff; font-weight: bold; text-align: center;
+        }
+        #ammo-container {
+            position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 5px;
+        }
+        .ammo-bar { width: 40px; height: 10px; background: #555; border-radius: 5px; border: 1px solid #000; }
+        .ammo-fill { height: 100%; background: #f1c40f; width: 0%; border-radius: 5px; transition: width 0.1s; }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div class="stat-box" id="cubes-ui">💎 Cubi: 0</div>
+        <div class="stat-box" id="alive-ui">👥 Rimasti: 6</div>
+    </div>
+
+    <div id="ammo-container">
+        <div class="ammo-bar"><div id="a1" class="ammo-fill"></div></div>
+        <div class="ammo-bar"><div id="a2" class="ammo-fill"></div></div>
+        <div class="ammo-bar"><div id="a3" class="ammo-fill"></div></div>
+    </div>
+
+    <canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// --- CONFIGURAZIONE ---
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+const WORLD = 2500;
+let stormRadius = 1600;
+const AMMO_RELOAD_TIME = 1500; // 1.5 secondi per munizione
+
+const player = {
+    x: WORLD/2, y: WORLD/2, r: 25, hp: 4000, maxHp: 4000, 
+    cubes: 0, speed: 5.5, ammo: 3, lastReload: Date.now(),
+    bullets: [], isHidden: false, team: 'blue'
+};
+
+const entities = []; // Player + Bots
+const obstacles = []; // Muri
+const bushes = []; // Cespugli
+const loot = []; // Cubi a terra
+const boxes = []; // Casse
+
+// Inizializza Muri e Cespugli
+for(let i=0; i<40; i++) {
+    const x = Math.random() * (WORLD - 200) + 100;
+    const y = Math.random() * (WORLD - 200) + 100;
+    if(Math.random() > 0.4) {
+        obstacles.push({x, y, w: 80, h: 80});
+        bushes.push({x: x + 40, y: y + 40, r: 70}); // Cespugli vicino ai muri
+    } else {
+        boxes.push({x, y, hp: 1500, maxHp: 1500});
+    }
+}
+
+// Inizializza Bot
+for(let i=0; i<5; i++) {
+    entities.push({
+        id: i, x: Math.random()*WORLD, y: Math.random()*WORLD, r: 25,
+        hp: 3500, maxHp: 3500, cubes: 0, ammo: 3, lastReload: Date.now(),
+        bullets: [], color: '#e74c3c', isHidden: false, lastShot: 0,
+        vx: (Math.random()-0.5)*4, vy: (Math.random()-0.5)*4
+    });
+}
+
+const keys = {};
+window.onkeydown = e => keys[e.key.toLowerCase()] = true;
+window.onkeyup = e => keys[e.key.toLowerCase()] = false;
+window.onmousedown = () => shoot(player);
+
+function shoot(ent) {
+    if(ent.ammo >= 1) {
+        ent.ammo--;
+        ent.isHidden = false;
+        const angle = (ent === player) 
+            ? Math.atan2(mouseY - canvas.height/2, mouseX - canvas.width/2)
+            : Math.atan2(ent.target.y - ent.y, ent.target.x - ent.x);
+            
+        ent.bullets.push({
+            x: ent.x, y: ent.y, 
+            vx: Math.cos(angle)*14, vy: Math.sin(angle)*14, 
+            d: 0, owner: ent
+        });
+    }
+}
+
+let mouseX = 0, mouseY = 0;
+window.onmousemove = e => { mouseX = e.clientX; mouseY = e.clientY; };
+
+function checkCollision(x, y, size) {
+    for(let o of obstacles) {
+        if(x + size > o.x && x - size < o.x + o.w && y + size > o.y && y - size < o.y + o.h) return true;
+    }
+    return false;
+}
+
+function update() {
+    // Ricarica Munizioni
+    [player, ...entities].forEach(ent => {
+        if(ent.ammo < 3 && Date.now() - ent.lastReload > AMMO_RELOAD_TIME) {
+            ent.ammo++;
+            ent.lastReload = Date.now();
+        }
+    });
+
+    // Movimento Player
+    let nextX = player.x, nextY = player.y;
+    if(keys['w']) nextY -= player.speed;
+    if(keys['s']) nextY += player.speed;
+    if(keys['a']) nextX -= player.speed;
+    if(keys['d']) nextX += player.speed;
+    if(!checkCollision(nextX, player.y, 20)) player.x = nextX;
+    if(!checkCollision(player.x, nextY, 20)) player.y = nextY;
+
+    // Logica Cespugli (Invisibilità)
+    player.isHidden = false;
+    bushes.forEach(b => {
+        if(Math.hypot(player.x - b.x, player.y - b.y) < b.r) player.isHidden = true;
+    });
+
+    // Tempesta (Lenta e danno costante)
+    stormRadius -= 0.08;
+    if(Math.hypot(player.x - WORLD/2, player.y - WORLD/2) > stormRadius) player.hp -= 1.5;
+
+    // Logica Bot (Tutti contro tutti)
+    entities.forEach((bot, idx) => {
+        if(bot.hp <= 0) return;
+        
+        // Cerca bersaglio più vicino (Player o altro Bot)
+        let targets = [player, ...entities.filter(b => b !== bot && b.hp > 0)];
+        let closest = null, minDist = 600;
+        
+        targets.forEach(t => {
+            let d = Math.hypot(bot.x - t.x, bot.y - t.y);
+            if(d < minDist && !t.isHidden) { minDist = d; closest = t; }
+        });
+
+        if(closest) {
+            bot.target = closest;
+            bot.x += (closest.x - bot.x) * 0.015;
+            bot.y += (closest.y - bot.y) * 0.015;
+            if(Date.now() - bot.lastShot > 1200) {
+                shoot(bot);
+                bot.lastShot = Date.now();
+            }
+        }
+
+        // Proiettili Bot
+        bot.bullets.forEach((b, bi) => {
+            b.x += b.vx; b.y += b.vy; b.d += 14;
+            if(checkCollision(b.x, b.y, 5)) bot.bullets.splice(bi, 1);
+            // Colpisce player
+            if(Math.hypot(b.x - player.x, b.y - player.y) < 25) {
+                player.hp -= (500 + bot.cubes*100);
+                bot.bullets.splice(bi, 1);
+            }
+        });
+    });
+
+    // Proiettili Player
+    player.bullets.forEach((b, bi) => {
+        b.x += b.vx; b.y += b.vy; b.d += 14;
+        if(checkCollision(b.x, b.y, 5)) player.bullets.splice(bi, 1);
+        
+        entities.forEach(bot => {
+            if(bot.hp > 0 && Math.hypot(b.x - bot.x, b.y - bot.y) < 30) {
+                bot.hp -= (600 + player.cubes*100);
+                player.bullets.splice(bi, 1);
+                if(bot.hp <= 0) {
+                    for(let i=0; i<2; i++) loot.push({x: bot.x+Math.random()*30, y: bot.y+Math.random()*30});
+                }
+            }
+        });
+
+        boxes.forEach(box => {
+            if(box.hp > 0 && Math.hypot(b.x - box.x, b.y - box.y) < 40) {
+                box.hp -= (600 + player.cubes*100);
+                player.bullets.splice(bi, 1);
+                if(box.hp <= 0) loot.push({x: box.x, y: box.y});
+            }
+        });
+    });
+
+    // Loot Cubi
+    loot.forEach((c, i) => {
+        if(Math.hypot(player.x - c.x, player.y - c.y) < 40) {
+            player.cubes++; player.maxHp += 400; player.hp += 400;
+            loot.splice(i, 1);
+        }
+    });
+
+    // Update UI
+    document.getElementById('cubes-ui').innerText = `💎 Cubi: ${player.cubes}`;
+    document.getElementById('alive-ui').innerText = `👥 Rimasti: ${entities.filter(e=>e.hp>0).length + 1}`;
+    for(let i=1; i<=3; i++) {
+        const fill = document.getElementById(`a${i}`);
+        if(player.ammo >= i) fill.style.width = "100%";
+        else if(player.ammo === i-1) fill.style.width = ((Date.now() - player.lastReload) / AMMO_RELOAD_TIME * 100) + "%";
+        else fill.style.width = "0%";
+    }
+}
+
+function draw() {
+    ctx.clearRect(0,0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(canvas.width/2 - player.x, canvas.height/2 - player.y);
+
+    // Erba
+    ctx.fillStyle = "#4a7021";
+    ctx.fillRect(0,0, WORLD, WORLD);
+
+    // Cespugli
+    ctx.fillStyle = "rgba(34, 139, 34, 0.7)";
+    bushes.forEach(b => {
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI*2); ctx.fill();
+    });
+
+    // Tempesta
+    ctx.beginPath();
+    ctx.arc(WORLD/2, WORLD/2, stormRadius, 0, Math.PI*2);
+    ctx.lineWidth = 2000; ctx.strokeStyle = "rgba(155, 89, 182, 0.4)"; ctx.stroke();
+
+    // Muri
+    ctx.fillStyle = "#444";
+    obstacles.forEach(o => {
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        ctx.strokeStyle = "#222"; ctx.strokeRect(o.x, o.y, o.w, o.h);
+    });
+
+    // Casse
+    boxes.forEach(b => {
+        if(b.hp <= 0) return;
+        ctx.fillStyle = "#d35400"; ctx.fillRect(b.x-20, b.y-20, 40, 40);
+        ctx.fillStyle = "white"; ctx.font = "12px Arial"; ctx.fillText(b.hp, b.x-15, b.y-25);
+    });
+
+    // Loot
+    ctx.fillStyle = "#00f2ff";
+    loot.forEach(l => ctx.fillRect(l.x-10, l.y-10, 20, 20));
+
+    // Entities (Bots + Player)
+    [player, ...entities].forEach(e => {
+        if(e.hp <= 0) return;
+        if(e !== player && e.isHidden && Math.hypot(e.x-player.x, e.y-player.y) > 150) return;
+
+        ctx.globalAlpha = e.isHidden ? 0.5 : 1;
+        ctx.fillStyle = e === player ? "#3498db" : "#e74c3c";
+        ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI*2); ctx.fill();
+        
+        // Cubi sopra la testa
+        ctx.fillStyle = "#00f2ff"; ctx.font = "bold 16px Arial";
+        ctx.fillText(`💎 ${e.cubes}`, e.x - 15, e.y - 65);
+
+        // HP Bar
+        ctx.fillStyle = "red"; ctx.fillRect(e.x-30, e.y-50, 60, 6);
+        ctx.fillStyle = "lime"; ctx.fillRect(e.x-30, e.y-50, (e.hp/e.maxHp)*60, 6);
+        ctx.globalAlpha = 1;
+
+        // Bullets
+        ctx.fillStyle = "#f1c40f";
+        e.bullets.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, 6, 0, Math.PI*2); ctx.fill(); });
+    });
+
+    ctx.restore();
+    if(player.hp > 0) { update(); requestAnimationFrame(draw); }
+}
+
+draw();
+</script>
+</body>
+</html>
